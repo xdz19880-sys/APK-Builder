@@ -162,6 +162,40 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
+                files[".github/workflows/android-build.yml"] = """
+name: Build uploaded Android project
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build Debug and Release
+        shell: bash
+        run: |
+          if [ -f ./gradlew ]; then chmod +x ./gradlew; ./gradlew assembleDebug assembleRelease
+          elif [ -f ./gradlew.bat ]; then gradle assembleDebug assembleRelease
+          else gradle assembleDebug assembleRelease
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-apks
+          path: '**/build/outputs/apk/**/*.apk'
+          if-no-files-found: warn
+          retention-days: 30
+""".trimIndent().toByteArray(Charsets.UTF_8)
                 if(files.isEmpty()) error("ملف ZIP فارغ أو غير صالح")
                 say("إنشاء المستودع العام…")
                 val repo=request("POST","/user/repos",JSONObject().put("name",name).put("private",false).put("auto_init",false))
