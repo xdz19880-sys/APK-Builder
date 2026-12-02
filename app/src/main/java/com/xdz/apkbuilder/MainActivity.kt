@@ -33,6 +33,7 @@ class MainActivity : AppCompatActivity() {
     private val githubClientId = "Ov23liFxGfzKSULoBsYa"
     private lateinit var repoName: EditText
     private var zipUri: Uri? = null
+    private var uploadInProgress = false
     private var deviceCode: String? = null
     private var userCode: String? = null
     private var verifyUrl: String? = null
@@ -57,6 +58,7 @@ class MainActivity : AppCompatActivity() {
             return EditText(this).also { it.hint=hintText; root.addView(it, ViewGroup.LayoutParams(-1,-2)) }
         }
         rootLayout = root
+        zipUri = prefs.getString("selected_zip_uri", null)?.let { Uri.parse(it) }
         label("APK Builder")
         label("حوّل مشروعك إلى تطبيق Android")
         label("اربط GitHub مرة واحدة فقط، ثم اختر ZIP وابدأ البناء.")
@@ -76,7 +78,7 @@ class MainActivity : AppCompatActivity() {
                     }.show()
             }
         }
-        button(root, "فتح سجل عمليات البناء") { openLastActions() }
+        button(root, "سجل المشاريع وعمليات البناء") { showBuildHistory() }
         label("اسم المستودع العام (اختياري)")
         repoName = field("مثال: android-project-build")
         button(root, "اختيار ملف المشروع ZIP") {
@@ -297,26 +299,58 @@ class MainActivity : AppCompatActivity() {
                 } ?: ("project.zip" to -1L)
                 prefs.edit().putString("selected_zip_uri", uri.toString()).putString("selected_zip_name", info.first).apply()
                 val sizeText = if (info.second >= 0) String.format(java.util.Locale.US, "%.1f MB", info.second / 1048576.0) else "الحجم غير معروف"
-                say("تم اختيار ${info.first} ($sizeText). جاهز للفحص والرفع.")
+                say("تم اختيار ${info.first} ($sizeText). سيبدأ الفحص والرفع تلقائياً.")
+                uploadAndBuild()
             } else {
                 say("لم يتم اختيار ملف.")
             }
         }
     }
 
-    private fun openLastActions() {
-        val url = prefs.getString("last_actions_url", null)
-        if (url.isNullOrBlank()) {
-            Toast.makeText(this, "لا يوجد سجل بناء سابق على هذا الجهاز", Toast.LENGTH_SHORT).show()
+    private fun showBuildHistory() {
+        val history = try { JSONArray(prefs.getString("build_history", "[]")) } catch (_: Exception) { JSONArray() }
+        if (history.length() == 0) {
+            Toast.makeText(this, "لا توجد عمليات بناء محفوظة بعد", Toast.LENGTH_SHORT).show()
             return
         }
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        val labels = Array(history.length()) { i ->
+            val item = history.getJSONObject(i)
+            val whenText = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                .format(java.util.Date(item.optLong("time")))
+            "${item.optString("name")}  •  $whenText"
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("سجل المشاريع")
+            .setItems(labels) { _, which ->
+                val url = history.getJSONObject(which).optString("url")
+                if (url.isNotBlank()) startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            }
+            .setPositiveButton("إغلاق", null)
+            .show()
+    }
+
+    private fun saveBuildHistory(name: String, fullName: String, actionsUrl: String) {
+        val old = try { JSONArray(prefs.getString("build_history", "[]")) } catch (_: Exception) { JSONArray() }
+        val next = JSONArray().put(JSONObject()
+            .put("name", name)
+            .put("full_name", fullName)
+            .put("url", actionsUrl)
+            .put("time", System.currentTimeMillis()))
+        for (i in 0 until old.length()) {
+            val item = old.optJSONObject(i) ?: continue
+            if (item.optString("full_name") != fullName && next.length() < 10) next.put(item)
+        }
+        prefs.edit().putString("build_history", next.toString()).apply()
     }
 
     private fun uploadAndBuild() {
         if(token()==null) { say("سجّل الدخول إلى GitHub أولاً"); return }
         val uri=zipUri ?: run { say("اختر ملف ZIP أولاً"); return }
-        val name=repoName.text.toString().trim().ifBlank { "android-build-${System.currentTimeMillis()}" }
+        if (uploadInProgress) { say("هناك عملية رفع وبناء جارية بالفعل."); return }
+        uploadInProgress = true
+        val typedName = repoName.text.toString().trim()
+        val name = typedName.replace(Regex("[^A-Za-z0-9._-]"), "-").trim('.', '-')
+            .take(90).ifBlank { "android-build-${System.currentTimeMillis()}" }
         io.execute {
             try {
                 say("جاري قراءة ZIP وفحص الملفات…")
@@ -440,8 +474,13 @@ jobs:
                     .put("sha",commit.getString("sha")).put("force",false))
                 val actionsUrl = "https://github.com/$full/actions"
                 prefs.edit().putString("last_repo_full", full).putString("last_actions_url", actionsUrl).apply()
+                saveBuildHistory(name, full, actionsUrl)
                 say("✓ تم رفع ${files.size} ملفاً (${String.format(java.util.Locale.US, "%.1f", totalBytes / 1048576.0)} MB). بدأ GitHub Actions البناء تلقائياً. افتح سجل البناء من الزر المخصص.")
-            } catch(e: Exception) { say("فشل البناء/الرفع: ${e.message}") }
+            } catch(e: Exception) {
+                say("فشل البناء/الرفع: ${e.message}")
+            } finally {
+                uploadInProgress = false
+            }
         }
     }
 }
