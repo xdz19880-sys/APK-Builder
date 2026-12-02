@@ -22,3 +22,5 @@
 Login crash fix: corrected the verification button attachment and improved OAuth HTTP error handling.
 
 ZIP uploader now supports up to 2,000 project files and skips generated build/cache folders.
+
+The app now has a refreshed dark interface, no manual Client ID field, and automatic polling after GitHub device authorization.
