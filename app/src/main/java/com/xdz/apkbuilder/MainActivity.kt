@@ -2,6 +2,8 @@ package com.xdz.apkbuilder
 
 import android.app.Activity
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -25,6 +27,7 @@ class MainActivity : AppCompatActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private lateinit var status: TextView
+    private lateinit var codeView: TextView
     private lateinit var rootLayout: LinearLayout
     private var verifyButton: Button? = null
     private val githubClientId = "Ov23liFxGfzKSULoBsYa"
@@ -67,6 +70,25 @@ class MainActivity : AppCompatActivity() {
             }, 11)
         }
         button(root, "رفع المشروع وبدء بناء Debug + Release") { uploadAndBuild() }
+        codeView = TextView(this).apply {
+            text = "رمز التحقق سيظهر هنا عند بدء الربط"
+            textSize = 20f
+            setTextColor(Color.rgb(147,197,253))
+            setPadding(16, 20, 16, 20)
+            setBackgroundColor(Color.rgb(25, 39, 68))
+            setOnLongClickListener {
+                val code = userCode
+                if (!code.isNullOrBlank()) {
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("GitHub verification code", code))
+                    Toast.makeText(this@MainActivity, "تم نسخ رمز التحقق", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this@MainActivity, "لا يوجد رمز لنسخه حالياً", Toast.LENGTH_SHORT).show()
+                }
+                true
+            }
+        }
+        root.addView(codeView, ViewGroup.LayoutParams(-1, -2))
         status = TextView(this).apply { text="الحالة: جاهز"; textSize=14f; setTextColor(Color.WHITE); setPadding(0,24,0,0) }
         root.addView(status)
         setContentView(ScrollView(this).apply { addView(root) })
@@ -117,8 +139,11 @@ class MainActivity : AppCompatActivity() {
                 val j=JSONObject(raw)
                 deviceCode=j.getString("device_code"); userCode=j.getString("user_code")
                 verifyUrl=j.optString("verification_uri_complete").ifBlank { j.optString("verification_uri","https://github.com/login/device") }
-                say("تم تجهيز رابط التحقق بالرمز تلقائياً. افتح صفحة GitHub واضغط Authorize، ثم ارجع إلى التطبيق.")
-                main.post { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(verifyUrl))) }
+                say("تم إنشاء رمز التحقق. اضغط مطولاً على الرمز لنسخه، ثم أدخله في صفحة GitHub واضغط Authorize.")
+                main.post {
+                    codeView.text = "رمز التحقق: " + userCode + "\nاضغط مطولاً هنا لنسخه"
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(verifyUrl)))
+                }
                 pollDeviceTokenAutomatically(id, deviceCode!!, j.optInt("interval",5), j.optInt("expires_in",900))
             } catch(e: Exception) {
                 val detail = e.message ?: "خطأ غير معروف"
