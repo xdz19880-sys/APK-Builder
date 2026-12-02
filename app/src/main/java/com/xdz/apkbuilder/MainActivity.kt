@@ -173,31 +173,85 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun pollDeviceTokenAutomatically(id: String, dc: String, initialInterval: Int, expiresIn: Int) {
-        var interval=initialInterval.coerceAtLeast(5)
-        val deadline=System.currentTimeMillis()+expiresIn.coerceAtLeast(60)*1000L
-        while(System.currentTimeMillis()<deadline) {
+        var interval = initialInterval.coerceAtLeast(5)
+        val deadline = System.currentTimeMillis() + expiresIn.coerceAtLeast(60) * 1000L
+        var transientErrors = 0
+        say("افتح صفحة GitHub وأدخل الرمز ثم اضغط Authorize. التطبيق ينتظر الموافقة تلقائياً…")
+        while (System.currentTimeMillis() < deadline) {
             try {
-                Thread.sleep(interval*1000L)
-                val c=URL("https://github.com/login/oauth/access_token").openConnection() as HttpURLConnection
-                c.requestMethod="POST"; c.doOutput=true; c.setRequestProperty("Accept","application/json")
-                c.setRequestProperty("Content-Type","application/x-www-form-urlencoded"); c.connectTimeout=20000; c.readTimeout=30000
-                val form="client_id="+java.net.URLEncoder.encode(id,"UTF-8")+"&device_code="+java.net.URLEncoder.encode(dc,"UTF-8")+"&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code"
-                c.outputStream.use { it.write(form.toByteArray()) }
-                val code=c.responseCode; val stream=if(code in 200..299)c.inputStream else c.errorStream
-                val raw=stream?.bufferedReader()?.use { it.readText() } ?: ""; c.disconnect()
-                val j=JSONObject(raw); val t=j.optString("access_token")
-                if(t.isNotBlank()){prefs.edit().putString("github_token",t).apply();say("تم ربط GitHub بنجاح. يمكنك اختيار ZIP.");return}
-                when(j.optString("error")){
-                    "authorization_pending" -> say("بانتظار موافقتك في صفحة GitHub…")
-                    "slow_down" -> {interval+=5;say("جارٍ انتظار موافقة GitHub…")}
-                    "expired_token" -> {say("انتهت صلاحية طلب الربط. حاول مجدداً.");return}
-                    "access_denied" -> {say("تم رفض التفويض من GitHub.");return}
-                    else -> if(code !in 200..299) error("GitHub HTTP "+code+": "+raw)
+                Thread.sleep(interval * 1000L)
+                val c = URL("https://github.com/login/oauth/access_token").openConnection() as HttpURLConnection
+                c.requestMethod = "POST"
+                c.doOutput = true
+                c.setRequestProperty("Accept", "application/json")
+                c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                c.connectTimeout = 20000
+                c.readTimeout = 30000
+                val form = "client_id=" + java.net.URLEncoder.encode(id, "UTF-8") +
+                    "&device_code=" + java.net.URLEncoder.encode(dc, "UTF-8") +
+                    "&grant_type=" + java.net.URLEncoder.encode("urn:ietf:params:oauth:grant-type:device_code", "UTF-8")
+                c.outputStream.use { it.write(form.toByteArray(Charsets.UTF_8)) }
+                val httpCode = c.responseCode
+                val stream = if (httpCode in 200..299) c.inputStream else c.errorStream
+                val raw = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                c.disconnect()
+                if (raw.isBlank()) throw IllegalStateException("رد GitHub فارغ (HTTP $httpCode)")
+                val j = JSONObject(raw)
+                val accessToken = j.optString("access_token")
+                if (accessToken.isNotBlank()) {
+                    prefs.edit().putString("github_token", accessToken).apply()
+                    say("✓ تم تأكيد الموافقة وربط GitHub بنجاح. يمكنك الآن اختيار ملف ZIP.")
+                    main.post {
+                        codeView.text = "✓ GitHub متصل بنجاح"
+                        Toast.makeText(this, "تم ربط حساب GitHub بنجاح", Toast.LENGTH_LONG).show()
+                    }
+                    return
                 }
-            } catch(e:InterruptedException){return} catch(e:Exception){say("تعذر التحقق: "+e.message);return}
+                when (j.optString("error")) {
+                    "authorization_pending" -> {
+                        transientErrors = 0
+                        say("تم إدخال الرمز؟ اضغط Authorize في GitHub. التطبيق ينتظر الموافقة تلقائياً…")
+                    }
+                    "slow_down" -> {
+                        interval += 5
+                        say("GitHub طلب إبطاء التحقق. ما زلنا ننتظر الموافقة…")
+                    }
+                    "expired_token" -> {
+                        say("انتهت صلاحية رمز الربط. اضغط ربط GitHub وابدأ من جديد.")
+                        return
+                    }
+                    "access_denied" -> {
+                        say("لم تتم الموافقة على التطبيق في GitHub.")
+                        return
+                    }
+                    "incorrect_client_credentials", "incorrect_client_id" -> {
+                        say("رفض GitHub بيانات التطبيق. تحقق من Client ID وإعداد Device Flow.")
+                        return
+                    }
+                    else -> {
+                        transientErrors++
+                        say("لم يؤكد GitHub الموافقة بعد (HTTP $httpCode). إعادة المحاولة…")
+                    }
+                }
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return
+            } catch (e: Exception) {
+                transientErrors++
+                say("تعذر الاتصال مؤقتاً بـ GitHub. إعادة التحقق تلقائياً…")
+                if (transientErrors >= 8) {
+                    say("تعذر التحقق بعد عدة محاولات. تحقق من الإنترنت ثم أعد ربط GitHub.")
+                    return
+                }
+                try { Thread.sleep((interval * 1000L).coerceAtMost(15000L)) } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return
+                }
+            }
         }
-        say("انتهت صلاحية طلب الربط. حاول مجدداً.")
+        say("انتهت صلاحية طلب الربط. اضغط ربط GitHub للمحاولة مجدداً.")
     }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode==11 && resultCode==Activity.RESULT_OK) {
