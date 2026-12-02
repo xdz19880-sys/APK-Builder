@@ -20,3 +20,5 @@
 
 
 Login crash fix: corrected the verification button attachment and improved OAuth HTTP error handling.
+
+ZIP uploader now supports up to 2,000 project files and skips generated build/cache folders.
