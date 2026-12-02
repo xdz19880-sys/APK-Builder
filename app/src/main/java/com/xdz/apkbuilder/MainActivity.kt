@@ -23,6 +23,8 @@ class MainActivity : AppCompatActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private lateinit var status: TextView
+    private lateinit var rootLayout: LinearLayout
+    private var verifyButton: Button? = null
     private lateinit var clientId: EditText
     private lateinit var repoName: EditText
     private var zipUri: Uri? = null
@@ -46,6 +48,7 @@ class MainActivity : AppCompatActivity() {
         fun field(hintText: String): EditText {
             return EditText(this).also { it.hint=hintText; root.addView(it, ViewGroup.LayoutParams(-1,-2)) }
         }
+        rootLayout = root
         label("APK Builder")
         label("1) أدخل Client ID لتطبيق OAuth الذي فعّلت فيه Device Flow")
         clientId = field("GitHub OAuth Client ID")
@@ -93,21 +96,27 @@ class MainActivity : AppCompatActivity() {
         io.execute {
             try {
                 val c=URL("https://github.com/login/device/code").openConnection() as HttpURLConnection
-                c.requestMethod="POST"; c.doOutput=true
+                c.requestMethod="POST"; c.connectTimeout=20000; c.readTimeout=30000; c.doOutput=true
                 c.setRequestProperty("Accept","application/json")
                 c.setRequestProperty("Content-Type","application/x-www-form-urlencoded")
-                c.outputStream.use { it.write("client_id=$id&scope=repo%20workflow".toByteArray()) }
-                val j=JSONObject(c.inputStream.bufferedReader().readText()); c.disconnect()
+                c.outputStream.use { it.write("client_id=${java.net.URLEncoder.encode(id, "UTF-8")}&scope=repo%20workflow".toByteArray()) }
+                val code=c.responseCode
+                val stream=if(code in 200..299) c.inputStream else c.errorStream
+                val raw=stream?.bufferedReader()?.use { it.readText() } ?: ""
+                c.disconnect()
+                if(code !in 200..299) error("GitHub HTTP $code: $raw")
+                val j=JSONObject(raw)
                 deviceCode=j.getString("device_code"); userCode=j.getString("user_code")
                 verifyUrl=j.optString("verification_uri","https://github.com/login/device")
                 say("افتح $verifyUrl وأدخل الرمز: $userCode ثم اضغط «تحقق من تسجيل الدخول».")
-                main.post { (status.parent as? ViewGroup)?.let { } }
                 main.post {
-                    val root=findViewById<ScrollView>(android.R.id.content)?.getChildAt(0) as? LinearLayout
-                    root?.addView(Button(this).apply {
-                        text="تحقق من تسجيل الدخول"
-                        setOnClickListener { pollDeviceToken() }
-                    })
+                    if (verifyButton == null) {
+                        verifyButton = Button(this).apply {
+                            text="تحقق من تسجيل الدخول"
+                            setOnClickListener { pollDeviceToken() }
+                        }
+                        rootLayout.addView(verifyButton)
+                    }
                 }
             } catch(e: Exception) { say("تعذر بدء الدخول: ${e.message}") }
         }
@@ -121,8 +130,14 @@ class MainActivity : AppCompatActivity() {
                 c.requestMethod="POST"; c.doOutput=true
                 c.setRequestProperty("Accept","application/json")
                 c.setRequestProperty("Content-Type","application/x-www-form-urlencoded")
-                c.outputStream.use { it.write("client_id=$id&device_code=$dc&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code".toByteArray()) }
-                val j=JSONObject(c.inputStream.bufferedReader().readText()); c.disconnect()
+                c.connectTimeout=20000; c.readTimeout=30000
+                c.outputStream.use { it.write("client_id=${java.net.URLEncoder.encode(id, "UTF-8")}&device_code=${java.net.URLEncoder.encode(dc, "UTF-8")}&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code".toByteArray()) }
+                val code=c.responseCode
+                val stream=if(code in 200..299) c.inputStream else c.errorStream
+                val raw=stream?.bufferedReader()?.use { it.readText() } ?: ""
+                c.disconnect()
+                if(code !in 200..299) error("GitHub HTTP $code: $raw")
+                val j=JSONObject(raw)
                 val t=j.optString("access_token")
                 if(t.isNotBlank()) { prefs.edit().putString("github_token",t).apply(); say("تم تسجيل الدخول بنجاح. يمكنك اختيار ZIP.") }
                 else say("لم يكتمل التفويض بعد: ${j.optString("error_description",j.optString("error"))}")
