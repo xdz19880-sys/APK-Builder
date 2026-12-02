@@ -116,8 +116,8 @@ class MainActivity : AppCompatActivity() {
                 if(code !in 200..299) error("GitHub HTTP $code: $raw")
                 val j=JSONObject(raw)
                 deviceCode=j.getString("device_code"); userCode=j.getString("user_code")
-                verifyUrl=j.optString("verification_uri","https://github.com/login/device")
-                say("أدخل الرمز $userCode في صفحة GitHub التي ستفتح. سيتم التحقق تلقائياً.")
+                verifyUrl=j.optString("verification_uri_complete").ifBlank { j.optString("verification_uri","https://github.com/login/device") }
+                say("تم تجهيز رابط التحقق بالرمز تلقائياً. افتح صفحة GitHub واضغط Authorize، ثم ارجع إلى التطبيق.")
                 main.post { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(verifyUrl))) }
                 pollDeviceTokenAutomatically(id, deviceCode!!, j.optInt("interval",5), j.optInt("expires_in",900))
             } catch(e: Exception) {
