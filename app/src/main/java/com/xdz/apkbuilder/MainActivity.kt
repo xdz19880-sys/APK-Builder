@@ -60,8 +60,23 @@ class MainActivity : AppCompatActivity() {
         label("APK Builder")
         label("حوّل مشروعك إلى تطبيق Android")
         label("اربط GitHub مرة واحدة فقط، ثم اختر ZIP وابدأ البناء.")
-        if (token()==null) button(root, "ربط حساب GitHub") { startDeviceLogin() }
-        else label("✓ حساب GitHub متصل")
+        if (token()==null) {
+            button(root, "ربط حساب GitHub") { startDeviceLogin() }
+        } else {
+            label("✓ حساب GitHub متصل")
+            button(root, "فصل حساب GitHub") {
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("فصل الحساب")
+                    .setMessage("سيتم حذف رمز الدخول المحفوظ من هذا الجهاز فقط.")
+                    .setNegativeButton("إلغاء", null)
+                    .setPositiveButton("فصل") { _, _ ->
+                        prefs.edit().remove("github_token").apply()
+                        say("تم فصل حساب GitHub. أعد فتح التطبيق لتحديث الواجهة.")
+                        Toast.makeText(this, "تم فصل الحساب", Toast.LENGTH_SHORT).show()
+                    }.show()
+            }
+        }
+        button(root, "فتح سجل عمليات البناء") { openLastActions() }
         label("اسم المستودع العام (اختياري)")
         repoName = field("مثال: android-project-build")
         button(root, "اختيار ملف المشروع ZIP") {
@@ -270,8 +285,32 @@ class MainActivity : AppCompatActivity() {
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode==11 && resultCode==Activity.RESULT_OK) {
             zipUri=data?.data
-            say(if(zipUri!=null) "تم اختيار ZIP. جاهز للرفع." else "لم يتم اختيار ملف.")
+            val uri = zipUri
+            if (uri != null) {
+                try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+                val info = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val n = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME).let { if (it >= 0) cursor.getString(it) else "project.zip" }
+                        val size = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE).let { if (it >= 0 && !cursor.isNull(it)) cursor.getLong(it) else -1L }
+                        n to size
+                    } else "project.zip" to -1L
+                } ?: ("project.zip" to -1L)
+                prefs.edit().putString("selected_zip_uri", uri.toString()).putString("selected_zip_name", info.first).apply()
+                val sizeText = if (info.second >= 0) String.format(java.util.Locale.US, "%.1f MB", info.second / 1048576.0) else "الحجم غير معروف"
+                say("تم اختيار ${info.first} ($sizeText). جاهز للفحص والرفع.")
+            } else {
+                say("لم يتم اختيار ملف.")
+            }
         }
+    }
+
+    private fun openLastActions() {
+        val url = prefs.getString("last_actions_url", null)
+        if (url.isNullOrBlank()) {
+            Toast.makeText(this, "لا يوجد سجل بناء سابق على هذا الجهاز", Toast.LENGTH_SHORT).show()
+            return
+        }
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
 
     private fun uploadAndBuild() {
@@ -326,14 +365,34 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Locate Android Gradle project
+        id: project
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT_FILE="$(find . -type f \\( -name settings.gradle -o -name settings.gradle.kts -o -name build.gradle -o -name build.gradle.kts \\) -not -path '*/.gradle/*' -not -path '*/build/*' | awk '{ print gsub(/\\//, \"/\") \"\\t\" $0 }' | sort -n | head -n1 | cut -f2-)"
+          if [ -z "$ROOT_FILE" ]; then
+            echo "::error::No Gradle settings/build file found in uploaded ZIP."
+            echo "Top-level files:"; find . -maxdepth 3 -type f | head -100
+            exit 1
+          fi
+          ROOT_DIR="$(dirname "$ROOT_FILE")"
+          [ "$ROOT_DIR" = "." ] || cd "$ROOT_DIR"
+          echo "Gradle project root: $PWD"
+          echo "root=$PWD" >> "$GITHUB_OUTPUT"
+          if [ -f ./gradlew ]; then chmod +x ./gradlew; fi
       - name: Build Debug and Release
         shell: bash
         run: |
-          if [ -f ./gradlew ]; then chmod +x ./gradlew; ./gradlew assembleDebug assembleRelease
-          elif [ -f ./gradlew.bat ]; then gradle assembleDebug assembleRelease
-          else gradle assembleDebug assembleRelease
+          set -euo pipefail
+          cd "${{ steps.project.outputs.root }}"
+          if [ -f ./gradlew ]; then
+            ./gradlew --no-daemon --stacktrace assembleDebug assembleRelease
+          else
+            gradle --no-daemon --stacktrace assembleDebug assembleRelease
           fi
-      - uses: actions/upload-artifact@v4
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
         if: always()
         with:
           name: android-apks
@@ -379,7 +438,9 @@ jobs:
                     .put("message","Upload Android project").put("tree",tree.getString("sha")).put("parents",parents))
                 request("PATCH","/repos/$full/git/refs/heads/main",JSONObject()
                     .put("sha",commit.getString("sha")).put("force",false))
-                say("تم الرفع. GitHub Actions سيبدأ البناء تلقائياً. افتح المستودع لمتابعة النتائج: https://github.com/$full/actions")
+                val actionsUrl = "https://github.com/$full/actions"
+                prefs.edit().putString("last_repo_full", full).putString("last_actions_url", actionsUrl).apply()
+                say("✓ تم رفع ${files.size} ملفاً (${String.format(java.util.Locale.US, "%.1f", totalBytes / 1048576.0)} MB). بدأ GitHub Actions البناء تلقائياً. افتح سجل البناء من الزر المخصص.")
             } catch(e: Exception) { say("فشل البناء/الرفع: ${e.message}") }
         }
     }
