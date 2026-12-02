@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -25,7 +27,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var rootLayout: LinearLayout
     private var verifyButton: Button? = null
-    private lateinit var clientId: EditText
+    private val githubClientId = "Ov23liiFxGfzKSULoBsYa"
     private lateinit var repoName: EditText
     private var zipUri: Uri? = null
     private var deviceCode: String? = null
@@ -40,34 +42,42 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.rgb(13, 22, 45)
+        window.navigationBarColor = Color.rgb(13, 22, 45)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(36, 42, 36, 24)
+            setBackgroundColor(Color.rgb(13, 22, 45))
         }
-        fun label(s: String) { root.addView(TextView(this).apply { text=s; textSize=16f; setPadding(0,18,0,8) }) }
+        fun label(s: String) { root.addView(TextView(this).apply { text=s; textSize=16f; setTextColor(Color.WHITE); setPadding(0,18,0,8) }) }
         fun field(hintText: String): EditText {
             return EditText(this).also { it.hint=hintText; root.addView(it, ViewGroup.LayoutParams(-1,-2)) }
         }
         rootLayout = root
         label("APK Builder")
-        label("1) أدخل Client ID لتطبيق OAuth الذي فعّلت فيه Device Flow")
-        clientId = field("GitHub OAuth Client ID")
-        label("2) اسم المستودع العام الذي سيُنشأ")
+        label("حوّل مشروعك إلى تطبيق Android")
+        label("اربط GitHub مرة واحدة فقط، ثم اختر ZIP وابدأ البناء.")
+        if (token()==null) button(root, "ربط حساب GitHub") { startDeviceLogin() }
+        else label("✓ حساب GitHub متصل")
+        label("اسم المستودع العام (اختياري)")
         repoName = field("مثال: android-project-build")
-        button(root, "تسجيل الدخول إلى GitHub") { startDeviceLogin() }
         button(root, "اختيار ملف المشروع ZIP") {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 type="application/zip"; addCategory(Intent.CATEGORY_OPENABLE)
             }, 11)
         }
         button(root, "رفع المشروع وبدء بناء Debug + Release") { uploadAndBuild() }
-        status = TextView(this).apply { text="الحالة: جاهز"; textSize=14f; setPadding(0,24,0,0) }
+        status = TextView(this).apply { text="الحالة: جاهز"; textSize=14f; setTextColor(Color.WHITE); setPadding(0,24,0,0) }
         root.addView(status)
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
     private fun button(root: LinearLayout, text: String, action: () -> Unit) {
-        root.addView(Button(this).apply { this.text=text; setOnClickListener { action() } })
+        root.addView(Button(this).apply {
+            this.text=text; isAllCaps=false; textSize=15f; setTextColor(Color.WHITE)
+            background=GradientDrawable().apply { setColor(Color.rgb(37,99,235)); cornerRadius=24f }
+            setOnClickListener { action() }
+        })
     }
     private fun say(s: String) { main.post { status.text=s } }
     private fun token(): String? = prefs.getString("github_token", null)
@@ -91,8 +101,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startDeviceLogin() {
-        val id=clientId.text.toString().trim()
-        if(id.isBlank()) { say("أدخل OAuth Client ID أولاً"); return }
+        val id=githubClientId
         io.execute {
             try {
                 val c=URL("https://github.com/login/device/code").openConnection() as HttpURLConnection
@@ -108,43 +117,39 @@ class MainActivity : AppCompatActivity() {
                 val j=JSONObject(raw)
                 deviceCode=j.getString("device_code"); userCode=j.getString("user_code")
                 verifyUrl=j.optString("verification_uri","https://github.com/login/device")
-                say("افتح $verifyUrl وأدخل الرمز: $userCode ثم اضغط «تحقق من تسجيل الدخول».")
-                main.post {
-                    if (verifyButton == null) {
-                        verifyButton = Button(this).apply {
-                            text="تحقق من تسجيل الدخول"
-                            setOnClickListener { pollDeviceToken() }
-                        }
-                        rootLayout.addView(verifyButton)
-                    }
-                }
+                say("أدخل الرمز $userCode في صفحة GitHub التي ستفتح. سيتم التحقق تلقائياً.")
+                main.post { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(verifyUrl))) }
+                pollDeviceTokenAutomatically(id, deviceCode!!, j.optInt("interval",5), j.optInt("expires_in",900))
             } catch(e: Exception) { say("تعذر بدء الدخول: ${e.message}") }
         }
     }
 
-    private fun pollDeviceToken() {
-        val id=clientId.text.toString().trim(); val dc=deviceCode ?: run { say("ابدأ تسجيل الدخول أولاً"); return }
-        io.execute {
+    private fun pollDeviceTokenAutomatically(id: String, dc: String, initialInterval: Int, expiresIn: Int) {
+        var interval=initialInterval.coerceAtLeast(5)
+        val deadline=System.currentTimeMillis()+expiresIn.coerceAtLeast(60)*1000L
+        while(System.currentTimeMillis()<deadline) {
             try {
+                Thread.sleep(interval*1000L)
                 val c=URL("https://github.com/login/oauth/access_token").openConnection() as HttpURLConnection
-                c.requestMethod="POST"; c.doOutput=true
-                c.setRequestProperty("Accept","application/json")
-                c.setRequestProperty("Content-Type","application/x-www-form-urlencoded")
-                c.connectTimeout=20000; c.readTimeout=30000
-                c.outputStream.use { it.write("client_id=${java.net.URLEncoder.encode(id, "UTF-8")}&device_code=${java.net.URLEncoder.encode(dc, "UTF-8")}&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code".toByteArray()) }
-                val code=c.responseCode
-                val stream=if(code in 200..299) c.inputStream else c.errorStream
-                val raw=stream?.bufferedReader()?.use { it.readText() } ?: ""
-                c.disconnect()
-                if(code !in 200..299) error("GitHub HTTP $code: $raw")
-                val j=JSONObject(raw)
-                val t=j.optString("access_token")
-                if(t.isNotBlank()) { prefs.edit().putString("github_token",t).apply(); say("تم تسجيل الدخول بنجاح. يمكنك اختيار ZIP.") }
-                else say("لم يكتمل التفويض بعد: ${j.optString("error_description",j.optString("error"))}")
-            } catch(e: Exception) { say("خطأ تسجيل الدخول: ${e.message}") }
+                c.requestMethod="POST"; c.doOutput=true; c.setRequestProperty("Accept","application/json")
+                c.setRequestProperty("Content-Type","application/x-www-form-urlencoded"); c.connectTimeout=20000; c.readTimeout=30000
+                val form="client_id="+java.net.URLEncoder.encode(id,"UTF-8")+"&device_code="+java.net.URLEncoder.encode(dc,"UTF-8")+"&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code"
+                c.outputStream.use { it.write(form.toByteArray()) }
+                val code=c.responseCode; val stream=if(code in 200..299)c.inputStream else c.errorStream
+                val raw=stream?.bufferedReader()?.use { it.readText() } ?: ""; c.disconnect()
+                val j=JSONObject(raw); val t=j.optString("access_token")
+                if(t.isNotBlank()){prefs.edit().putString("github_token",t).apply();say("تم ربط GitHub بنجاح. يمكنك اختيار ZIP.");return}
+                when(j.optString("error")){
+                    "authorization_pending" -> say("بانتظار موافقتك في صفحة GitHub…")
+                    "slow_down" -> {interval+=5;say("جارٍ انتظار موافقة GitHub…")}
+                    "expired_token" -> {say("انتهت صلاحية طلب الربط. حاول مجدداً.");return}
+                    "access_denied" -> {say("تم رفض التفويض من GitHub.");return}
+                    else -> if(code !in 200..299) error("GitHub HTTP "+code+": "+raw)
+                }
+            } catch(e:InterruptedException){return} catch(e:Exception){say("تعذر التحقق: "+e.message);return}
         }
+        say("انتهت صلاحية طلب الربط. حاول مجدداً.")
     }
-
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode==11 && resultCode==Activity.RESULT_OK) {
