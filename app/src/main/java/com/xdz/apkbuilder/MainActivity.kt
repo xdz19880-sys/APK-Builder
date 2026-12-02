@@ -131,6 +131,8 @@ class MainActivity : AppCompatActivity() {
                             "تعذّر بدء التفويض لأن Client ID غير صحيح أو أن Device Flow غير مفعّل في إعدادات تطبيق OAuth على GitHub. افتح إعدادات OAuth App وتأكد من تفعيل Enable Device Flow."
                         detail.contains("UnknownHost", true) || detail.contains("Unable to resolve", true) ->
                             "لا يوجد اتصال بالإنترنت أو تعذّر الوصول إلى GitHub. تحقق من الإنترنت ثم حاول مجدداً."
+                        detail.contains("GitHub HTTP 404", true) || detail.contains("HTTP 404", true) ->
+                            "GitHub أعاد HTTP 404 عند طلب بدء Device Flow. غالباً أن Client ID المضمّن لا يعود إلى OAuth App موجودة/صحيحة، أو أن Device Flow غير مفعّل لها. افتح GitHub > Settings > Developer settings > OAuth Apps، وافتح التطبيق الصحيح، وفعّل Enable Device Flow. ثم يجب تحديث Client ID داخل APK Builder وإعادة بناء التطبيق. لا علاقة لهذا الخطأ بكلمة مرور حسابك.\\n\\nتفاصيل استجابة GitHub: $detail"
                         detail.contains("timeout", true) ->
                             "انتهت مهلة الاتصال بـ GitHub. حاول مجدداً مع اتصال إنترنت مستقر."
                         else -> "لم يتمكن التطبيق من بدء تسجيل الدخول إلى GitHub.\n\nالتفاصيل: $detail"
