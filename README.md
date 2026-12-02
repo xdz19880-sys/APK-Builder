@@ -17,3 +17,6 @@
 
 ## البناء
 يتوفر workflow في `.github/workflows/build.yml` لبناء التطبيق نفسه ونشر APK كـ Actions Artifacts.
+
+
+Login crash fix: corrected the verification button attachment and improved OAuth HTTP error handling.
