@@ -161,17 +161,22 @@ class MainActivity : AppCompatActivity() {
             try {
                 say("جاري قراءة ZIP وفحص الملفات…")
                 val files=linkedMapOf<String,ByteArray>()
+                var totalBytes=0L
                 contentResolver.openInputStream(uri).use { input ->
                     ZipInputStream(input).use { zip ->
                         while(true) {
                             val e=zip.nextEntry ?: break
                             val p=e.name.replace('\\','/')
-                            if(!e.isDirectory && !p.startsWith("/") && p.split("/").none { it==".." } &&
-                                !p.startsWith(".git/") && !p.contains("/.git/")) {
+                            val parts=p.split("/")
+                            val ignored=parts.any { it in setOf(".git", ".gradle", ".idea", ".kotlin", "build", "node_modules") } ||
+                                p==".DS_Store" || p.endsWith("/.DS_Store")
+                            if(!e.isDirectory && !p.startsWith("/") && parts.none { it==".." } && !ignored) {
                                 val out=ByteArrayOutputStream(); zip.copyTo(out)
                                 if(out.size()>90*1024*1024) error("الملف أكبر من 90MB: $p")
+                                totalBytes += out.size()
+                                if(totalBytes>180L*1024*1024) error("الحجم الإجمالي يتجاوز 180MB. احذف ملفات build والكاش ثم أعد ضغط المشروع.")
                                 files[p]=out.toByteArray()
-                                if(files.size>150) error("عدد الملفات يتجاوز الحد الحالي (150)")
+                                if(files.size>2000) error("عدد الملفات يتجاوز الحد الجديد (2000). احذف الملفات غير الضرورية.")
                             }
                             zip.closeEntry()
                         }
