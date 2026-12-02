@@ -89,7 +89,21 @@ class MainActivity : AppCompatActivity() {
             }
         }
         root.addView(codeView, ViewGroup.LayoutParams(-1, -2))
-        status = TextView(this).apply { text="الحالة: جاهز"; textSize=14f; setTextColor(Color.WHITE); setPadding(0,24,0,0) }
+        status = TextView(this).apply {
+            text = "الحالة: جاهز"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(0, 24, 0, 0)
+            setOnLongClickListener {
+                val message = text?.toString().orEmpty()
+                if (message.isNotBlank()) {
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("APK Builder error/status", message))
+                    Toast.makeText(this@MainActivity, "تم نسخ رسالة الحالة/الخطأ", Toast.LENGTH_SHORT).show()
+                }
+                true
+            }
+        }
         root.addView(status)
         setContentView(ScrollView(this).apply { addView(root) })
     }
