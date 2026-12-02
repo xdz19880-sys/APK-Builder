@@ -27,7 +27,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var rootLayout: LinearLayout
     private var verifyButton: Button? = null
-    private val githubClientId = "Ov23liiFxGfzKSULoBsYa"
+    private val githubClientId = "Ov23liFxGfzKSULoBsYa"
     private lateinit var repoName: EditText
     private var zipUri: Uri? = null
     private var deviceCode: String? = null
