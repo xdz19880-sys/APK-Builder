@@ -120,7 +120,28 @@ class MainActivity : AppCompatActivity() {
                 say("أدخل الرمز $userCode في صفحة GitHub التي ستفتح. سيتم التحقق تلقائياً.")
                 main.post { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(verifyUrl))) }
                 pollDeviceTokenAutomatically(id, deviceCode!!, j.optInt("interval",5), j.optInt("expires_in",900))
-            } catch(e: Exception) { say("تعذر بدء الدخول: ${e.message}") }
+            } catch(e: Exception) {
+                val detail = e.message ?: "خطأ غير معروف"
+                say("تعذر بدء الدخول: $detail")
+                main.post {
+                    val friendly = when {
+                        detail.contains("incorrect_client_credentials", true) ||
+                            detail.contains("client_id", true) ||
+                            detail.contains("bad_verification_code", true) ->
+                            "تعذّر بدء التفويض لأن Client ID غير صحيح أو أن Device Flow غير مفعّل في إعدادات تطبيق OAuth على GitHub. افتح إعدادات OAuth App وتأكد من تفعيل Enable Device Flow."
+                        detail.contains("UnknownHost", true) || detail.contains("Unable to resolve", true) ->
+                            "لا يوجد اتصال بالإنترنت أو تعذّر الوصول إلى GitHub. تحقق من الإنترنت ثم حاول مجدداً."
+                        detail.contains("timeout", true) ->
+                            "انتهت مهلة الاتصال بـ GitHub. حاول مجدداً مع اتصال إنترنت مستقر."
+                        else -> "لم يتمكن التطبيق من بدء تسجيل الدخول إلى GitHub.\n\nالتفاصيل: $detail"
+                    }
+                    androidx.appcompat.app.AlertDialog.Builder(this)
+                        .setTitle("تعذّر تسجيل الدخول")
+                        .setMessage(friendly)
+                        .setPositiveButton("حسناً", null)
+                        .show()
+                }
+            }
         }
     }
 
