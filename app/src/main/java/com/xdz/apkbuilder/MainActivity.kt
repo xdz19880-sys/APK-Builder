@@ -342,9 +342,23 @@ jobs:
                 if(files.isEmpty()) error("ملف ZIP فارغ أو غير صالح")
                 say("إنشاء المستودع العام…")
                 // Initialize the repository first. Git data endpoints reject writes to an empty repository.
-                val repo=request("POST","/user/repos",JSONObject()
-                    .put("name",name).put("private",false).put("auto_init",true).put("default_branch","main"))
+                val repo=try {
+                    request("POST","/user/repos",JSONObject()
+                        .put("name",name).put("private",false).put("auto_init",true).put("default_branch","main"))
+                } catch (createError: Exception) {
+                    // A previous failed upload may have already created this repository.
+                    val owner=request("GET","/user").getString("login")
+                    request("GET","/repos/$owner/$name")
+                }
                 val full=repo.getString("full_name")
+                // Recover repositories left empty by an earlier failed upload.
+                try {
+                    request("GET","/repos/$full/git/ref/heads/main")
+                } catch (_: Exception) {
+                    request("PUT","/repos/$full/contents/README.md",JSONObject()
+                        .put("message","Initialize repository for APK Builder")
+                        .put("content",Base64.getEncoder().encodeToString("APK Builder project upload\\n".toByteArray(Charsets.UTF_8))))
+                }
                 val branchRef=request("GET","/repos/$full/git/ref/heads/main")
                 val parentSha=branchRef.getJSONObject("object").getString("sha")
                 val parentCommit=request("GET","/repos/$full/git/commits/$parentSha")
