@@ -341,8 +341,14 @@ jobs:
 """.trimIndent().toByteArray(Charsets.UTF_8)
                 if(files.isEmpty()) error("ملف ZIP فارغ أو غير صالح")
                 say("إنشاء المستودع العام…")
-                val repo=request("POST","/user/repos",JSONObject().put("name",name).put("private",false).put("auto_init",false))
+                // Initialize the repository first. Git data endpoints reject writes to an empty repository.
+                val repo=request("POST","/user/repos",JSONObject()
+                    .put("name",name).put("private",false).put("auto_init",true).put("default_branch","main"))
                 val full=repo.getString("full_name")
+                val branchRef=request("GET","/repos/$full/git/ref/heads/main")
+                val parentSha=branchRef.getJSONObject("object").getString("sha")
+                val parentCommit=request("GET","/repos/$full/git/commits/$parentSha")
+                val baseTreeSha=parentCommit.getJSONObject("tree").getString("sha")
                 val blobs=org.json.JSONArray()
                 files.forEach { (path,bytes) ->
                     say("رفع الملف ${blobs.length()+1}/${files.size}: $path")
@@ -350,10 +356,13 @@ jobs:
                         .put("content",Base64.getEncoder().encodeToString(bytes)).put("encoding","base64"))
                     blobs.put(JSONObject().put("path",path).put("mode","100644").put("type","blob").put("sha",b.getString("sha")))
                 }
-                val tree=request("POST","/repos/$full/git/trees",JSONObject().put("tree",blobs))
+                val tree=request("POST","/repos/$full/git/trees",JSONObject()
+                    .put("base_tree",baseTreeSha).put("tree",blobs))
+                val parents=org.json.JSONArray().put(parentSha)
                 val commit=request("POST","/repos/$full/git/commits",JSONObject()
-                    .put("message","Upload Android project").put("tree",tree.getString("sha")).put("parents",org.json.JSONArray()))
-                request("POST","/repos/$full/git/refs",JSONObject().put("ref","refs/heads/main").put("sha",commit.getString("sha")))
+                    .put("message","Upload Android project").put("tree",tree.getString("sha")).put("parents",parents))
+                request("PATCH","/repos/$full/git/refs/heads/main",JSONObject()
+                    .put("sha",commit.getString("sha")).put("force",false))
                 say("تم الرفع. GitHub Actions سيبدأ البناء تلقائياً. افتح المستودع لمتابعة النتائج: https://github.com/$full/actions")
             } catch(e: Exception) { say("فشل البناء/الرفع: ${e.message}") }
         }
