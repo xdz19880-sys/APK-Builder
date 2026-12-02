@@ -370,7 +370,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ROOT_FILE="$(find . -type f \\( -name settings.gradle -o -name settings.gradle.kts -o -name build.gradle -o -name build.gradle.kts \\) -not -path '*/.gradle/*' -not -path '*/build/*' | awk '{ print gsub(/\\//, \"/\") \"\\t\" $0 }' | sort -n | head -n1 | cut -f2-)"
+          ROOT_FILE="$(find . -type f \( -name settings.gradle -o -name settings.gradle.kts -o -name build.gradle -o -name build.gradle.kts \) -not -path '*/.gradle/*' -not -path '*/build/*' | awk -F/ '{ print NF "\\t" $0 }' | sort -n | head -n1 | cut -f2-)"
           if [ -z "$ROOT_FILE" ]; then
             echo "::error::No Gradle settings/build file found in uploaded ZIP."
             echo "Top-level files:"; find . -maxdepth 3 -type f | head -100
