@@ -30,6 +30,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var codeView: TextView
     private lateinit var rootLayout: LinearLayout
+    private lateinit var selectedFileView: TextView
+    private lateinit var accountView: TextView
+    private lateinit var lastBuildView: TextView
+    private lateinit var progressBar: ProgressBar
     private var verifyButton: Button? = null
     private val githubClientId = "Ov23liFxGfzKSULoBsYa"
     private lateinit var repoName: EditText
@@ -47,93 +51,166 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(13, 22, 45)
-        window.navigationBarColor = Color.rgb(13, 22, 45)
+        window.statusBarColor = Color.rgb(9, 15, 31)
+        window.navigationBarColor = Color.rgb(9, 15, 31)
+        val d = resources.displayMetrics.density
+        val pad = (20 * d).toInt()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(36, 42, 36, 24)
-            setBackgroundColor(Color.rgb(13, 22, 45))
-        }
-        fun label(s: String) { root.addView(TextView(this).apply { text=s; textSize=16f; setTextColor(Color.WHITE); setPadding(0,18,0,8) }) }
-        fun field(hintText: String): EditText {
-            return EditText(this).also { it.hint=hintText; root.addView(it, ViewGroup.LayoutParams(-1,-2)) }
+            setPadding(pad, pad, pad, pad)
+            setBackgroundColor(Color.rgb(9, 15, 31))
         }
         rootLayout = root
         zipUri = prefs.getString("selected_zip_uri", null)?.let { Uri.parse(it) }
-        label("APK Builder")
-        label("حوّل مشروعك إلى تطبيق Android")
-        label("اربط GitHub مرة واحدة فقط، ثم اختر ZIP وابدأ البناء.")
-        if (token()==null) {
-            button(root, "ربط حساب GitHub") { startDeviceLogin() }
+
+        fun card(): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(20, 31, 55))
+                cornerRadius = 22f * d
+                setStroke((1 * d).toInt(), Color.rgb(42, 58, 88))
+            }
+            root.addView(this, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (14 * d).toInt() })
+        }
+        fun text(parent: LinearLayout, value: String, size: Float, color: Int, bold: Boolean = false): TextView =
+            TextView(this).apply {
+                this.text = value
+                textSize = size
+                setTextColor(color)
+                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, 3, 0, 8)
+                parent.addView(this, ViewGroup.LayoutParams(-1, -2))
+            }
+
+        val hero = card()
+        hero.background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.rgb(22, 75, 130), Color.rgb(22, 39, 75), Color.rgb(20, 31, 55))).apply {
+            cornerRadius = 25f * d
+        }
+        text(hero, "APK BUILDER  •  PRO", 12f, Color.rgb(125, 211, 252), true)
+        text(hero, "حوّل مشروعك إلى تطبيق Android", 23f, Color.WHITE, true)
+        text(hero, "ارفع مشروع ZIP وابنِ نسختَي Debug وRelease عبر GitHub Actions مجاناً.", 14f, Color.rgb(215, 228, 246))
+        accountView = text(hero, if (token() == null) "● حساب GitHub غير متصل" else "● حساب GitHub متصل",
+            13f, if (token() == null) Color.rgb(251, 191, 36) else Color.rgb(74, 222, 128), true)
+        if (token() == null) {
+            button(hero, "ربط حساب GitHub") { startDeviceLogin() }
         } else {
-            label("✓ حساب GitHub متصل")
-            button(root, "فصل حساب GitHub") {
-                androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setTitle("فصل الحساب")
+            button(hero, "فصل حساب GitHub") {
+                androidx.appcompat.app.AlertDialog.Builder(this).setTitle("فصل الحساب")
                     .setMessage("سيتم حذف رمز الدخول المحفوظ من هذا الجهاز فقط.")
                     .setNegativeButton("إلغاء", null)
                     .setPositiveButton("فصل") { _, _ ->
                         prefs.edit().remove("github_token").apply()
-                        say("تم فصل حساب GitHub. أعد فتح التطبيق لتحديث الواجهة.")
-                        Toast.makeText(this, "تم فصل الحساب", Toast.LENGTH_SHORT).show()
+                        accountView.text = "● حساب GitHub غير متصل"
+                        accountView.setTextColor(Color.rgb(251, 191, 36))
+                        say("تم فصل حساب GitHub.")
                     }.show()
             }
         }
-        button(root, "سجل المشاريع وعمليات البناء") { showBuildHistory() }
-        label("اسم المستودع العام (اختياري)")
-        repoName = field("مثال: android-project-build")
-        button(root, "اختيار ملف المشروع ZIP") {
+
+        val project = card()
+        text(project, "01  /  المشروع", 17f, Color.WHITE, true)
+        text(project, "اختر ملف ZIP يحتوي على مشروع Android أو Gradle.", 13f, Color.rgb(165, 183, 211))
+        selectedFileView = text(project,
+            prefs.getString("selected_zip_name", null)?.let { "الملف المحدد: $it" } ?: "لم يتم اختيار ملف بعد",
+            13f, Color.rgb(125, 211, 252), true)
+        button(project, "اختيار ملف المشروع ZIP") {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                type="application/zip"; addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/zip"
+                addCategory(Intent.CATEGORY_OPENABLE)
             }, 11)
         }
-        button(root, "رفع المشروع وبدء بناء Debug + Release") { uploadAndBuild() }
+        text(project, "اسم المستودع على GitHub (اختياري)", 12f, Color.rgb(165, 183, 211))
+        repoName = EditText(this).apply {
+            hint = "مثال: my-android-project"
+            setSingleLine(true)
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(120, 140, 170))
+            setPadding(14, 8, 14, 8)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(12, 22, 42))
+                cornerRadius = 12f * d
+                setStroke((1 * d).toInt(), Color.rgb(55, 76, 110))
+            }
+            project.addView(this, LinearLayout.LayoutParams(-1, (52 * d).toInt()))
+        }
+        button(project, "رفع المشروع وبدء البناء  ↗") { uploadAndBuild() }
+
+        val activity = card()
+        text(activity, "02  /  حالة العملية", 17f, Color.WHITE, true)
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+        }
+        activity.addView(progressBar, LinearLayout.LayoutParams(-1, (5 * d).toInt()))
+        status = text(activity, "الحالة: جاهز — اختر مشروع ZIP للبدء.", 14f, Color.rgb(220, 232, 248))
+        status.setOnLongClickListener {
+            val cb = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            cb.setPrimaryClip(ClipData.newPlainText("APK Builder status", status.text))
+            Toast.makeText(this, "تم نسخ الحالة", Toast.LENGTH_SHORT).show()
+            true
+        }
         codeView = TextView(this).apply {
-            text = "رمز التحقق سيظهر هنا عند بدء الربط"
-            textSize = 20f
-            setTextColor(Color.rgb(147,197,253))
-            setPadding(16, 20, 16, 20)
-            setBackgroundColor(Color.rgb(25, 39, 68))
+            text = "رمز التحقق من GitHub سيظهر هنا عند بدء الربط"
+            textSize = 16f
+            setTextColor(Color.rgb(125, 211, 252))
+            setPadding(14, 14, 14, 14)
+            background = GradientDrawable().apply { setColor(Color.rgb(12, 22, 42)); cornerRadius = 14f * d }
             setOnLongClickListener {
                 val code = userCode
                 if (!code.isNullOrBlank()) {
-                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("GitHub verification code", code))
+                    val cb = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    cb.setPrimaryClip(ClipData.newPlainText("GitHub verification code", code))
                     Toast.makeText(this@MainActivity, "تم نسخ رمز التحقق", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this@MainActivity, "لا يوجد رمز لنسخه حالياً", Toast.LENGTH_SHORT).show()
-                }
+                } else Toast.makeText(this@MainActivity, "لا يوجد رمز لنسخه حالياً", Toast.LENGTH_SHORT).show()
                 true
             }
         }
-        root.addView(codeView, ViewGroup.LayoutParams(-1, -2))
-        status = TextView(this).apply {
-            text = "الحالة: جاهز"
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            setPadding(0, 24, 0, 0)
-            setOnLongClickListener {
-                val message = text?.toString().orEmpty()
-                if (message.isNotBlank()) {
-                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("APK Builder error/status", message))
-                    Toast.makeText(this@MainActivity, "تم نسخ رسالة الحالة/الخطأ", Toast.LENGTH_SHORT).show()
-                }
-                true
-            }
+        activity.addView(codeView, LinearLayout.LayoutParams(-1, -2))
+
+        val tools = card()
+        text(tools, "03  /  أدوات سريعة", 17f, Color.WHITE, true)
+        lastBuildView = text(tools,
+            prefs.getString("last_repo_full", null)?.let { "آخر مستودع: $it" } ?: "لا توجد عملية بناء سابقة",
+            12f, Color.rgb(165, 183, 211))
+        button(tools, "فتح آخر عملية بناء") {
+            val url = prefs.getString("last_actions_url", null)
+            if (!url.isNullOrBlank()) startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            else Toast.makeText(this, "لا يوجد رابط بناء محفوظ بعد", Toast.LENGTH_SHORT).show()
         }
-        root.addView(status)
-        setContentView(ScrollView(this).apply { addView(root) })
+        button(tools, "سجل المشاريع وعمليات البناء") { showBuildHistory() }
+        text(root, "تُحفظ بيانات الربط على جهازك، بينما تتم عملية البناء على GitHub Actions.", 11f, Color.rgb(119, 139, 169))
+        setContentView(ScrollView(this).apply { isFillViewport = true; addView(root) })
     }
 
-    private fun button(root: LinearLayout, text: String, action: () -> Unit) {
-        root.addView(Button(this).apply {
-            this.text=text; isAllCaps=false; textSize=15f; setTextColor(Color.WHITE)
-            background=GradientDrawable().apply { setColor(Color.rgb(37,99,235)); cornerRadius=24f }
+    private fun button(parent: LinearLayout, text: String, action: () -> Unit) {
+        val d = resources.displayMetrics.density
+        parent.addView(Button(this).apply {
+            this.text = text
+            isAllCaps = false
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            minHeight = (48 * d).toInt()
+            background = GradientDrawable().apply { setColor(Color.rgb(37, 99, 235)); cornerRadius = 14f * d }
+            setPadding((12 * d).toInt(), 0, (12 * d).toInt(), 0)
             setOnClickListener { action() }
+        }, LinearLayout.LayoutParams(-1, (50 * d).toInt()).apply {
+            topMargin = (7 * d).toInt()
+            bottomMargin = (5 * d).toInt()
         })
     }
-    private fun say(s: String) { main.post { status.text=s } }
+
+    private fun say(s: String) {
+        main.post {
+            status.text = s
+            if (::progressBar.isInitialized) {
+                progressBar.visibility = if (uploadInProgress || s.contains("إعادة المحاولة")) View.VISIBLE else View.GONE
+            }
+        }
+    }
     private fun token(): String? = prefs.getString("github_token", null)
 
     private fun request(method: String, path: String, body: JSONObject? = null, auth: Boolean = true): JSONObject {
@@ -287,7 +364,7 @@ class MainActivity : AppCompatActivity() {
                     prefs.edit().putString("github_token", accessToken).apply()
                     say("✓ تم تأكيد الموافقة وربط GitHub بنجاح. يمكنك الآن اختيار ملف ZIP.")
                     main.post {
-                        codeView.text = "✓ GitHub متصل بنجاح"
+                        codeView.text = "✓ GitHub متصل بنجاح"\n                    accountView.text = "● حساب GitHub متصل"\n                    accountView.setTextColor(Color.rgb(74, 222, 128))
                         Toast.makeText(this, "تم ربط حساب GitHub بنجاح", Toast.LENGTH_LONG).show()
                     }
                     return
@@ -353,7 +430,7 @@ class MainActivity : AppCompatActivity() {
                 } ?: ("project.zip" to -1L)
                 prefs.edit().putString("selected_zip_uri", uri.toString()).putString("selected_zip_name", info.first).apply()
                 val sizeText = if (info.second >= 0) String.format(java.util.Locale.US, "%.1f MB", info.second / 1048576.0) else "الحجم غير معروف"
-                say("تم اختيار ${info.first} ($sizeText). سيبدأ الفحص والرفع تلقائياً.")
+                selectedFileView.text = "الملف المحدد: ${info.first}  •  $sizeText"\n                say("تم اختيار ${info.first} ($sizeText). سيبدأ الفحص والرفع تلقائياً.")
                 uploadAndBuild()
             } else {
                 say("لم يتم اختيار ملف.")
@@ -527,7 +604,7 @@ jobs:
                 request("PATCH","/repos/$full/git/refs/heads/main",JSONObject()
                     .put("sha",commit.getString("sha")).put("force",false))
                 val actionsUrl = "https://github.com/$full/actions"
-                prefs.edit().putString("last_repo_full", full).putString("last_actions_url", actionsUrl).apply()
+                prefs.edit().putString("last_repo_full", full).putString("last_actions_url", actionsUrl).apply()\n                main.post { if (::lastBuildView.isInitialized) lastBuildView.text = "آخر مستودع: $full" }
                 saveBuildHistory(name, full, actionsUrl)
                 say("✓ تم رفع ${files.size} ملفاً (${String.format(java.util.Locale.US, "%.1f", totalBytes / 1048576.0)} MB). بدأ GitHub Actions البناء تلقائياً. افتح سجل البناء من الزر المخصص.")
             } catch(e: Exception) {
