@@ -364,7 +364,9 @@ class MainActivity : AppCompatActivity() {
                     prefs.edit().putString("github_token", accessToken).apply()
                     say("✓ تم تأكيد الموافقة وربط GitHub بنجاح. يمكنك الآن اختيار ملف ZIP.")
                     main.post {
-                        codeView.text = "✓ GitHub متصل بنجاح"\n                    accountView.text = "● حساب GitHub متصل"\n                    accountView.setTextColor(Color.rgb(74, 222, 128))
+                        codeView.text = "✓ GitHub متصل بنجاح"
+                    accountView.text = "● حساب GitHub متصل"
+                    accountView.setTextColor(Color.rgb(74, 222, 128))
                         Toast.makeText(this, "تم ربط حساب GitHub بنجاح", Toast.LENGTH_LONG).show()
                     }
                     return
@@ -604,7 +606,8 @@ jobs:
                 request("PATCH","/repos/$full/git/refs/heads/main",JSONObject()
                     .put("sha",commit.getString("sha")).put("force",false))
                 val actionsUrl = "https://github.com/$full/actions"
-                prefs.edit().putString("last_repo_full", full).putString("last_actions_url", actionsUrl).apply()\n                main.post { if (::lastBuildView.isInitialized) lastBuildView.text = "آخر مستودع: $full" }
+                prefs.edit().putString("last_repo_full", full).putString("last_actions_url", actionsUrl).apply()
+                main.post { if (::lastBuildView.isInitialized) lastBuildView.text = "آخر مستودع: $full" }
                 saveBuildHistory(name, full, actionsUrl)
                 say("✓ تم رفع ${files.size} ملفاً (${String.format(java.util.Locale.US, "%.1f", totalBytes / 1048576.0)} MB). بدأ GitHub Actions البناء تلقائياً. افتح سجل البناء من الزر المخصص.")
             } catch(e: Exception) {
