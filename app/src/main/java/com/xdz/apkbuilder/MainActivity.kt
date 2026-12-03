@@ -432,7 +432,8 @@ class MainActivity : AppCompatActivity() {
                 } ?: ("project.zip" to -1L)
                 prefs.edit().putString("selected_zip_uri", uri.toString()).putString("selected_zip_name", info.first).apply()
                 val sizeText = if (info.second >= 0) String.format(java.util.Locale.US, "%.1f MB", info.second / 1048576.0) else "الحجم غير معروف"
-                selectedFileView.text = "الملف المحدد: ${info.first}  •  $sizeText"\n                say("تم اختيار ${info.first} ($sizeText). سيبدأ الفحص والرفع تلقائياً.")
+                selectedFileView.text = "الملف المحدد: ${info.first}  •  $sizeText"
+                say("تم اختيار ${info.first} ($sizeText). سيبدأ الفحص والرفع تلقائياً.")
                 uploadAndBuild()
             } else {
                 say("لم يتم اختيار ملف.")
