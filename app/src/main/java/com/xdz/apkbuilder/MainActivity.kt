@@ -137,21 +137,74 @@ class MainActivity : AppCompatActivity() {
     private fun token(): String? = prefs.getString("github_token", null)
 
     private fun request(method: String, path: String, body: JSONObject? = null, auth: Boolean = true): JSONObject {
-        val c = (URL("https://api.github.com$path").openConnection() as HttpURLConnection)
-        c.requestMethod=method; c.connectTimeout=20000; c.readTimeout=30000
-        c.setRequestProperty("Accept","application/vnd.github+json")
-        c.setRequestProperty("X-GitHub-Api-Version","2022-11-28")
-        if (auth) c.setRequestProperty("Authorization","Bearer ${token() ?: error("سجّل الدخول أولاً")}")
-        if (body != null) {
-            c.doOutput=true; c.setRequestProperty("Content-Type","application/json; charset=utf-8")
-            c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        var lastError: Exception? = null
+        val maxAttempts = 4
+        for (attempt in 1..maxAttempts) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL("https://api.github.com$path").openConnection() as HttpURLConnection).apply {
+                    requestMethod = method
+                    connectTimeout = 45000
+                    readTimeout = 60000
+                    useCaches = false
+                    setRequestProperty("Connection", "close")
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                    setRequestProperty("User-Agent", "APK-Builder-Android")
+                    if (auth) setRequestProperty("Authorization", "Bearer ${token() ?: error("سجّل الدخول أولاً")}")
+                    if (body != null) {
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    }
+                }
+                if (body != null) {
+                    connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                }
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val raw = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                if (code in 200..299) {
+                    return if (raw.isBlank()) JSONObject() else JSONObject(raw)
+                }
+                val retryableHttp = code == 408 || code == 429 || code in 500..599
+                if (retryableHttp && attempt < maxAttempts) {
+                    val retryAfter = connection.getHeaderField("Retry-After")?.toLongOrNull()
+                    val delay = ((retryAfter ?: (2L shl (attempt - 1))).coerceIn(2L, 20L)) * 1000L
+                    say("GitHub مشغول أو الاتصال متقطع (HTTP $code). إعادة المحاولة $attempt/$maxAttempts…")
+                    Thread.sleep(delay)
+                    lastError = java.io.IOException("GitHub HTTP $code: $raw")
+                    continue
+                }
+                throw IllegalStateException("GitHub API $code: $raw")
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IllegalStateException("تم إيقاف الاتصال أثناء المحاولة", e)
+            } catch (e: Exception) {
+                lastError = e
+                val transient = e is java.io.IOException ||
+                    (e.cause is java.io.IOException)
+                if (!transient || attempt == maxAttempts) {
+                    if (transient) {
+                        throw IllegalStateException(
+                            "تعذر الوصول إلى api.github.com بعد $maxAttempts محاولات. تحقق من الإنترنت أو جرّب شبكة أخرى. التفاصيل: ${e.message}",
+                            e
+                        )
+                    }
+                    throw e
+                }
+                val delay = (2L shl (attempt - 1)).coerceAtMost(15L) * 1000L
+                say("انقطع الاتصال بـ GitHub. إعادة المحاولة $attempt/$maxAttempts بعد ${delay / 1000} ثوانٍ…")
+                try {
+                    Thread.sleep(delay)
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IllegalStateException("تم إيقاف إعادة الاتصال", interrupted)
+                }
+            } finally {
+                connection?.disconnect()
+            }
         }
-        val code=c.responseCode
-        val stream=if(code in 200..299) c.inputStream else c.errorStream
-        val raw=stream?.bufferedReader()?.use { it.readText() } ?: ""
-        c.disconnect()
-        if(code !in 200..299) error("GitHub API $code: $raw")
-        return if(raw.isBlank()) JSONObject() else JSONObject(raw)
+        throw IllegalStateException("فشل الاتصال بـ GitHub: ${lastError?.message ?: "خطأ غير معروف"}", lastError)
     }
 
     private fun startDeviceLogin() {
